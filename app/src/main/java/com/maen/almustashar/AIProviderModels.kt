@@ -47,14 +47,13 @@ object AIProviderModels {
                 AIProviderType.OPENAI -> testOpenAi(provider, model)
             }
             val dt = System.currentTimeMillis() - t0
-            if (ok) TestResult(true, "✅ يعمل (${dt}ms)", dt)
-            else TestResult(false, "❌ لا يعمل (${dt}ms)", dt)
+            if (ok) TestResult(true, "يعمل (${dt}ms)", dt) else TestResult(false, "لا يعمل (${dt}ms)", dt)
         } catch (ex: Exception) {
             TestResult(false, "خطأ: ${ex.message}", System.currentTimeMillis() - t0)
         }
     }
 
-        private fun testOpenAi(p: AIProvider, model: String): Boolean {
+    private fun testOpenAi(p: AIProvider, model: String): Boolean {
         val base = openAiBase(p.endpoint)
         val root = JsonObject()
         root.addProperty("model", model)
@@ -65,23 +64,31 @@ object AIProviderModels {
         msg.addProperty("content", "hi")
         messages.add(msg)
         root.add("messages", messages)
-        val body = root.toString()
         val req = Request.Builder()
             .url("$base/chat/completions")
             .header("Authorization", "Bearer ${p.apiKey}")
             .header("Content-Type", "application/json")
-            .post(body.toRequestBody("application/json".toMediaType()))
+            .post(root.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        http.newCall(req).execute().use { it.isSuccessful }
+        return http.newCall(req).execute().use { it.isSuccessful }
     }
 
     private fun testGemini(p: AIProvider, model: String): Boolean {
         val base = geminiBase(p.endpoint)
         val url = "$base/models/$model:generateContent?key=${p.apiKey}"
-        val body = "{\"contents\":[{\"parts\":[{\"text\":\"hi\"}]}]}"
+        val root = JsonObject()
+        val contents = com.google.gson.JsonArray()
+        val c0 = JsonObject()
+        val parts = com.google.gson.JsonArray()
+        val pt = JsonObject()
+        pt.addProperty("text", "hi")
+        parts.add(pt)
+        c0.add("parts", parts)
+        contents.add(c0)
+        root.add("contents", contents)
         val req = Request.Builder().url(url).header("Content-Type", "application/json")
-            .post(body.toRequestBody("application/json".toMediaType())).build()
-        http.newCall(req).execute().use { it.isSuccessful }
+            .post(root.toString().toRequestBody("application/json".toMediaType())).build()
+        return http.newCall(req).execute().use { it.isSuccessful }
     }
 
     private fun fetchOpenAi(p: AIProvider): List<String> {
