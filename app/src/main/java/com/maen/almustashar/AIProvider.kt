@@ -24,8 +24,10 @@ data class AIProvider(
     val model: String,
     val apiKey: String,
     val enabled: Boolean = true,
-    val priority: Int = 100,
-    val builtIn: Boolean = false
+        val priority: Int = 100,
+    val builtIn: Boolean = false,
+    /** النماذج التي جلبتها هذه المنصة (تُحفظ مع المزوّد) */
+    val models: List<String> = emptyList()
 ) {
     /** جاهز للاستخدام: مفعّل + مفتاح + نقطة نهاية + موديل */
     val isReady: Boolean
@@ -145,6 +147,17 @@ object AIProviderStore {
     }
 
     /** حذف مزوّد مخصّص (المزوّدات المدمجة تُعطّل ولا تُحذف) */
+        /** تحديث قائمة نماذج المزوّد مع الحفاظ على بقية بياناته */
+    @Synchronized
+    fun setModels(ctx: Context, id: String, models: List<String>) {
+        val list = all(ctx).toMutableList()
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            list[idx] = list[idx].copy(models = models)
+            save(ctx, list)
+        }
+    }
+
     @Synchronized
     fun remove(ctx: Context, id: String) {
         val list = all(ctx).filterNot { it.id == id && !it.builtIn }
