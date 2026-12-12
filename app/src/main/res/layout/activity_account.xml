@@ -163,6 +163,15 @@
                 android:textSize="14sp" />
         </LinearLayout>
 
+                <Button
+            android:id="@+id/btnAiProviders"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="24dp"
+            android:text="مزوّدات الذكاء الاصطناعي (مفاتيح API)"
+            android:textColor="#FFFFFF"
+            android:backgroundTint="#00897B" />
+
         <Button
             android:id="@+id/btnUpgrade"
             android:layout_width="match_parent"

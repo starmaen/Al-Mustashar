@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#F5F5F5">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="مزوّدات الذكاء الاصطناعي"
+            android:textColor="#1A237E"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="أضف مفتاح API لأي منصة (Gemini، OpenAI، DeepSeek، Groq، OpenRouter، أو أي مزوّد متوافق). يُجرَّب المزوّدون بالترتيب من الأصغر أولوية إلى الأكبر، ويُستخدم أول مزوّد ينجح."
+            android:textColor="#616161"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:id="@+id/containerProviders"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:orientation="vertical" />
+
+        <Button
+            android:id="@+id/btnAddProvider"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="16dp"
+            android:backgroundTint="#1A237E"
+            android:text="إضافة مزوّد جديد"
+            android:textColor="#FFFFFF" />
+
+        <Button
+            android:id="@+id/btnResetProviders"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="#757575"
+            android:text="استعادة الافتراضيات"
+            android:textColor="#FFFFFF" />
+
+    </LinearLayout>
+
+</ScrollView>

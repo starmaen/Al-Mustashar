@@ -53,6 +53,12 @@ class AccountActivity : AppCompatActivity() {
             try { startActivity(intent) } catch (_: Exception) {}
         }
 
+                findViewById<android.view.View>(R.id.btnAiProviders)?.setOnClickListener {
+            try {
+                startActivity(Intent(this, AIProviderSettingsActivity::class.java))
+            } catch (_: Exception) {}
+        }
+
         btnLogout?.setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle("تسجيل الخروج")

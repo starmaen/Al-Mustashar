@@ -52,9 +52,14 @@
         <activity
             android:name=".SearchActivity"
             android:exported="false" />
-        <activity
+                <activity
             android:name=".AccountActivity"
             android:exported="false" />
+        <activity
+            android:name=".AIProviderSettingsActivity"
+            android:exported="false"
+            android:label="مزوّدات الذكاء"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name=".QueriesActivity"
             android:exported="false" />
