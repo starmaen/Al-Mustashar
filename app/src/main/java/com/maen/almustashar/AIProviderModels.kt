@@ -40,7 +40,7 @@ object AIProviderModels {
             .header("Authorization", "Bearer ${p.apiKey}")
             .header("Accept", "application/json")
             .get().build()
-        http.newCall(req).execute().use { resp ->
+                return http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val body = resp.body?.string() ?: return emptyList()
             val root = JsonParser.parseString(body)
@@ -71,7 +71,7 @@ object AIProviderModels {
         }
         val url = if (base.contains("?")) "$base&key=${p.apiKey}" else "$base?key=${p.apiKey}"
         val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
-        http.newCall(req).execute().use { resp ->
+                return http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val body = resp.body?.string() ?: return emptyList()
             val root: JsonObject = JsonParser.parseString(body).asJsonObject
