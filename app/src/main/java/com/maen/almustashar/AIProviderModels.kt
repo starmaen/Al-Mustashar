@@ -4,8 +4,10 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 object AIProviderModels {
@@ -22,6 +24,8 @@ object AIProviderModels {
         return e.trimEnd('/')
     }
 
+    fun geminiBase(endpoint: String): String = endpoint.trim().trimEnd('/')
+
     suspend fun fetch(provider: AIProvider): List<String> = withContext(Dispatchers.IO) {
         try {
             when (provider.type) {
@@ -31,16 +35,64 @@ object AIProviderModels {
         } catch (_: Exception) { emptyList() }
     }
 
+    data class TestResult(val ok: Boolean, val message: String, val latencyMs: Long)
+
+    suspend fun testProvider(provider: AIProvider, model: String): TestResult = withContext(Dispatchers.IO) {
+        if (model.isBlank()) return@withContext TestResult(false, "اختر نموذجاً أولاً", 0)
+        if (provider.apiKey.isBlank()) return@withContext TestResult(false, "المفتاح فارغ", 0)
+        val t0 = System.currentTimeMillis()
+        try {
+            val ok = when (provider.type) {
+                AIProviderType.GEMINI -> testGemini(provider, model)
+                AIProviderType.OPENAI -> testOpenAi(provider, model)
+            }
+            val dt = System.currentTimeMillis() - t0
+            if (ok) TestResult(true, "✅ يعمل (${dt}ms)", dt)
+            else TestResult(false, "❌ لا يعمل (${dt}ms)", dt)
+        } catch (ex: Exception) {
+            TestResult(false, "خطأ: ${ex.message}", System.currentTimeMillis() - t0)
+        }
+    }
+
+        private fun testOpenAi(p: AIProvider, model: String): Boolean {
+        val base = openAiBase(p.endpoint)
+        val root = JsonObject()
+        root.addProperty("model", model)
+        root.addProperty("max_tokens", 1)
+        val messages = com.google.gson.JsonArray()
+        val msg = JsonObject()
+        msg.addProperty("role", "user")
+        msg.addProperty("content", "hi")
+        messages.add(msg)
+        root.add("messages", messages)
+        val body = root.toString()
+        val req = Request.Builder()
+            .url("$base/chat/completions")
+            .header("Authorization", "Bearer ${p.apiKey}")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { it.isSuccessful }
+    }
+
+    private fun testGemini(p: AIProvider, model: String): Boolean {
+        val base = geminiBase(p.endpoint)
+        val url = "$base/models/$model:generateContent?key=${p.apiKey}"
+        val body = "{\"contents\":[{\"parts\":[{\"text\":\"hi\"}]}]}"
+        val req = Request.Builder().url(url).header("Content-Type", "application/json")
+            .post(body.toRequestBody("application/json".toMediaType())).build()
+        http.newCall(req).execute().use { it.isSuccessful }
+    }
+
     private fun fetchOpenAi(p: AIProvider): List<String> {
         if (p.apiKey.isBlank()) return emptyList()
         val base = openAiBase(p.endpoint)
-        if (base.isBlank()) return emptyList()
         val req = Request.Builder()
             .url("$base/models")
             .header("Authorization", "Bearer ${p.apiKey}")
             .header("Accept", "application/json")
             .get().build()
-                return http.newCall(req).execute().use { resp ->
+        return http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val body = resp.body?.string() ?: return emptyList()
             val root = JsonParser.parseString(body)
@@ -64,14 +116,10 @@ object AIProviderModels {
 
     private fun fetchGemini(p: AIProvider): List<String> {
         if (p.apiKey.isBlank()) return emptyList()
-        var base = p.endpoint.trim().trimEnd('/')
-        if (!base.contains("/models")) {
-            if (!base.contains("generativelanguage.googleapis.com")) return emptyList()
-            base = "$base/models"
-        }
+        val base = geminiBase(p.endpoint)
         val url = if (base.contains("?")) "$base&key=${p.apiKey}" else "$base?key=${p.apiKey}"
         val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
-                return http.newCall(req).execute().use { resp ->
+        return http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()
             val body = resp.body?.string() ?: return emptyList()
             val root: JsonObject = JsonParser.parseString(body).asJsonObject
