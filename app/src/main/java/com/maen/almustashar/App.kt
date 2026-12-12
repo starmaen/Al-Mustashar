@@ -15,8 +15,10 @@ class App : Application() {
         var newLawsNotified: Boolean = false
     }
 
-    override fun onCreate() {
+        override fun onCreate() {
         super.onCreate()
+        // تهيئة عميل الذكاء بسياق التطبيق حتى يقرأ المزوّدات والمفاتيح الديناميكية من إعدادات المستخدم
+        try { AIClient.init(this) } catch (_: Exception) { }
         // مزامنة أولية خفيفة في الخلفية مرة واحدة لكل عملية (process)
         // حتى لو قتل النظام العملية ثم أعادها، ترجع من الكاش المحلي فوراً.
         GlobalScope.launch(Dispatchers.IO) {

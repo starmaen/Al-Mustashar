@@ -32,10 +32,179 @@ object AIClient {
     private const val DEEPSEEK_MODEL = "deepseek-v4.1-flash-free"
     private const val ZEN_ENDPOINT = "https://opencode.ai/inference/openai/v1/chat/completions"
     private const val ZEN_MODELS_ENDPOINT = "https://opencode.ai/inference/v1/models"
-    private fun geminiKey(): String = try { BuildConfig.GEMINI_API_KEY } catch (_: Exception) { "" }
-    private fun zenKey(): String = try { BuildConfig.OPENCODE_ZEN_API_KEY } catch (_: Exception) { "" }
-    private fun groqKey(): String = try { BuildConfig.GROQ_API_KEY } catch (_: Exception) { "" }
-    private fun openRouterKey(): String = try { BuildConfig.OPENROUTER_API_KEY } catch (_: Exception) { "" }
+        // ===== سياق التطبيق: لقراءة المزوّدات الديناميكية من إعدادات المستخدم =====
+    @Volatile private var appContext: Context? = null
+    fun init(context: Context) { appContext = context.applicationContext }
+
+    // المفاتيح تُقرأ من مخزن الإعدادات أولاً (يضيفها المستخدم من شاشة المزوّدات)، ثم BuildConfig كاحتياط
+    private fun keyOf(id: String, fallback: () -> String): String {
+        val c = appContext
+        if (c != null) {
+            try {
+                val p = AIProviderStore.all(c).firstOrNull { it.id == id }
+                if (p != null && p.apiKey.isNotBlank()) return p.apiKey
+            } catch (_: Exception) { }
+        }
+        return try { fallback() } catch (_: Exception) { "" }
+    }
+
+    private fun geminiKey(): String = keyOf("gemini") { BuildConfig.GEMINI_API_KEY }
+    private fun zenKey(): String = keyOf("deepseek") { BuildConfig.OPENCODE_ZEN_API_KEY }
+    private fun groqKey(): String = keyOf("groq") { BuildConfig.GROQ_API_KEY }
+    private fun openRouterKey(): String = keyOf("openrouter") { BuildConfig.OPENROUTER_API_KEY }
+
+        // المزوّدات الجاهزة مرتبة بالأولوية (ديناميكية من الإعدادات)
+    private fun readyProviders(): List<AIProvider> {
+        val c = appContext ?: return emptyList()
+        return try { AIProviderStore.ready(c) } catch (_: Exception) { emptyList() }
+    }
+
+    // آخر خطأ من التوزيع الديناميكي — لعرض سبب الفشل الحقيقي للمستخدم
+    @Volatile private var lastDynamicError: AIResult.Error? = null
+
+    // ===== التوزيع الديناميكي: يجرّب كل مزوّد جاهز بترتيب أولويته من إعدادات المستخدم =====
+    private fun callProvider(
+        p: AIProvider,
+        prompt: String,
+        systemPrompt: String,
+        attachments: List<Pair<String, String>>
+    ): AIResult = when (p.type) {
+        AIProviderType.GEMINI -> callGeminiEndpoint(p, prompt, systemPrompt, attachments)
+        AIProviderType.OPENAI -> callOpenAIEndpoint(p, prompt, systemPrompt)
+    }
+
+    private fun askDynamic(
+        prompt: String,
+        origPrompt: String,
+        systemPrompt: String = SYSTEM_PROMPT,
+        attachments: List<Pair<String, String>> = emptyList()
+    ): String? {
+        lastDynamicError = null
+        val providers = readyProviders()
+        if (providers.isEmpty()) return null
+        for (p in providers) {
+            when (val r = callProvider(p, prompt, systemPrompt, attachments)) {
+                is AIResult.Success -> {
+                    if (p.type == AIProviderType.GEMINI) lastWorkingGemini = p.model
+                    markProvider("${p.name}:${p.model}")
+                    return purifiedAnswer(r.text, origPrompt)
+                }
+                is AIResult.Error -> lastDynamicError = r
+            }
+        }
+        return null
+    }
+
+    private fun dynamicFailure(prefix: String): String =
+        lastDynamicError?.let { "$prefix: ${it.message}" }
+            ?: "❌ لا يوجد مزوّد ذكاء جاهز. أضف مفتاح API من شاشة «مزوّدات الذكاء» في حسابك."
+
+    // نداء Gemini عبر نقطة النهاية والموديل والمفتاح القادمة من الإعدادات
+    private fun callGeminiEndpoint(
+        p: AIProvider,
+        promptText: String,
+        systemPrompt: String,
+        attachments: List<Pair<String, String>>
+    ): AIResult {
+        return try {
+            val base = p.endpoint.trimEnd('/')
+            val url = "$base/${p.model}:generateContent?key=${p.apiKey}"
+            val rootJson = JsonObject()
+            val contentsArr = JsonArray()
+            val contentObj = JsonObject()
+            val partsArr = JsonArray()
+
+            val textPart = JsonObject()
+            textPart.addProperty("text", "$systemPrompt\n\n$promptText")
+            partsArr.add(textPart)
+
+            for (att in attachments) {
+                val inlineDataPart = JsonObject()
+                val inlineData = JsonObject()
+                inlineData.addProperty("mime_type", att.second)
+                inlineData.addProperty("data", att.first)
+                inlineDataPart.add("inline_data", inlineData)
+                partsArr.add(inlineDataPart)
+            }
+
+            contentObj.add("parts", partsArr)
+            contentsArr.add(contentObj)
+            rootJson.add("contents", contentsArr)
+
+            val body = rootJson.toString().toRequestBody("application/json".toMediaType())
+            val request = Request.Builder().url(url).post(body).build()
+            client.newCall(request).execute().use { response ->
+                val respStr = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    val parsed = JsonParser.parseString(respStr).asJsonObject
+                    val text = parsed.getAsJsonArray("candidates")
+                        ?.get(0)?.asJsonObject
+                        ?.getAsJsonObject("content")
+                        ?.getAsJsonArray("parts")
+                        ?.get(0)?.asJsonObject
+                        ?.get("text")?.asString
+                    if (!text.isNullOrBlank()) AIResult.Success(text)
+                    else AIResult.Error("رد فارغ من ${p.name}")
+                } else {
+                    errFor(response.code, respStr)
+                }
+            }
+        } catch (e: Exception) {
+            AIResult.Error(e.localizedMessage ?: "timeout")
+        }
+    }
+
+    // نداء أي مزوّد متوافق مع OpenAI (DeepSeek/OpenRouter/Groq/أي مزوّد يضيفه المستخدم)
+    private fun callOpenAIEndpoint(
+        p: AIProvider,
+        prompt: String,
+        systemPrompt: String
+    ): AIResult {
+        return try {
+            val rootJson = JsonObject()
+            rootJson.addProperty("model", p.model)
+            val messagesArr = JsonArray()
+
+            val sysMsg = JsonObject()
+            sysMsg.addProperty("role", "system")
+            sysMsg.addProperty("content", systemPrompt)
+            messagesArr.add(sysMsg)
+
+            val userMsg = JsonObject()
+            userMsg.addProperty("role", "user")
+            userMsg.addProperty("content", prompt)
+            messagesArr.add(userMsg)
+
+            rootJson.add("messages", messagesArr)
+
+            val body = rootJson.toString().toRequestBody("application/json".toMediaType())
+            val request = Request.Builder()
+                .url(p.endpoint)
+                .addHeader("Authorization", "Bearer ${p.apiKey}")
+                .addHeader("Content-Type", "application/json")
+                .addHeader("HTTP-Referer", "https://github.com/starmaen/Al-Mustashar")
+                .addHeader("X-Title", "Al-Mustashar Legal App")
+                .post(body)
+                .build()
+
+            client.newCall(request).execute().use { response ->
+                val respStr = response.body?.string().orEmpty()
+                if (response.isSuccessful) {
+                    val parsed = JsonParser.parseString(respStr).asJsonObject
+                    val text = parsed.getAsJsonArray("choices")
+                        ?.get(0)?.asJsonObject
+                        ?.getAsJsonObject("message")
+                        ?.get("content")?.asString
+                    if (!text.isNullOrBlank()) AIResult.Success(text)
+                    else AIResult.Error("رد فارغ من ${p.name}")
+                } else {
+                    errFor(response.code, respStr)
+                }
+            }
+        } catch (e: Exception) {
+            AIResult.Error(e.localizedMessage ?: "خطأ في الاتصال")
+        }
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(25, TimeUnit.SECONDS)
@@ -209,63 +378,25 @@ object AIClient {
         return null
     }
 
-    // 1. الاستشارة القانونية — الترتيب: Gemini (4/3.8/3.5) ثم DeepSeek ثم OpenRouter وGroq أخيراً
+        // 1. الاستشارة القانونية — توزيع ديناميكي على المزوّدات الجاهزة بترتيب أولويتها من الإعدادات
     suspend fun askLegalQuestion(prompt: String, context: Context? = null): String = withContext(Dispatchers.IO) {
         val guarded = withLangGuard(prompt)
-        tryGeminiChain({ m -> callGemini(m, guarded) }, prompt)?.let { return@withContext it }
-
-        val deepseekRes = callDeepSeek(resolveDeepSeek(), guarded)
-        if (deepseekRes is AIResult.Success) { markProvider("DeepSeek"); return@withContext purifiedAnswer(deepseekRes.text, prompt) }
-
-        val orRes = callOpenRouter(guarded, SYSTEM_PROMPT)
-        if (orRes is AIResult.Success) { markProvider("OpenRouter"); return@withContext purifiedAnswer(orRes.text, prompt) }
-
-        val gm = resolveGroq()
-        val groqRes = callGroq(gm, guarded, SYSTEM_PROMPT)
-        if (groqRes is AIResult.Success) { markProvider("Groq:$gm"); return@withContext purifiedAnswer(groqRes.text, prompt) }
-
-        return@withContext when {
-            lastGeminiError != null -> "❌ فشل الاتصال: ${lastGeminiError?.message}"
-            deepseekRes is AIResult.Error -> "❌ فشل اتصال DeepSeek: ${deepseekRes.message}"
-            orRes is AIResult.Error -> "❌ فشل اتصال البديل الثالث: ${orRes.message}"
-            groqRes is AIResult.Error -> "❌ فشل اتصال Groq: ${groqRes.message}"
-            else -> "❌ تعذر إتمام الطلب، يرجى التحقق من اتصال الإنترنت."
-        }
+        askDynamic(guarded, prompt, SYSTEM_PROMPT)?.let { return@withContext it }
+        return@withContext dynamicFailure("❌ فشل الاتصال")
     }
 
-    // 2. البحث العام — نفس الترتيب: Gemini ثم DeepSeek ثم OpenRouter وGroq أخيراً
+        // 2. البحث العام — توزيع ديناميكي على المزوّدات الجاهزة بترتيب أولويتها من الإعدادات
     suspend fun askGeneralQuestion(prompt: String, context: Context? = null): String = withContext(Dispatchers.IO) {
         val guarded = withLangGuard(prompt)
-        tryGeminiChain({ m -> callGemini(m, guarded) }, prompt)?.let { return@withContext it }
-
-        val deepseekRes = callDeepSeek(resolveDeepSeek(), guarded)
-        if (deepseekRes is AIResult.Success) { markProvider("DeepSeek"); return@withContext purifiedAnswer(deepseekRes.text, prompt) }
-
-        val orRes = callOpenRouter(guarded, SYSTEM_PROMPT)
-        if (orRes is AIResult.Success) { markProvider("OpenRouter"); return@withContext purifiedAnswer(orRes.text, prompt) }
-
-        val gm = resolveGroq()
-        val groqRes = callGroq(gm, guarded, SYSTEM_PROMPT)
-        if (groqRes is AIResult.Success) { markProvider("Groq:$gm"); return@withContext purifiedAnswer(groqRes.text, prompt) }
-
-        return@withContext "❌ تعذر الاتصال بمزود الخدمة."
+        askDynamic(guarded, prompt, SYSTEM_PROMPT)?.let { return@withContext it }
+        return@withContext dynamicFailure("❌ تعذر الاتصال بمزود الخدمة")
     }
 
     // 3. البحث في مواد القوانين
     suspend fun fetchLawArticleFromAI(rawQ: String): String = withContext(Dispatchers.IO) {
         val searchPrompt = "استخرج النص الحرفي والكامل للمادة القانونية التالية من التشريعات السورية بدقة متناهية:\n$rawQ"
-        val guarded = withLangGuard(searchPrompt)
-        tryGeminiChain({ m -> callGemini(m, guarded) }, rawQ)?.let { return@withContext it }
-
-        val deepseekRes = callDeepSeek(resolveDeepSeek(), guarded)
-        if (deepseekRes is AIResult.Success) { markProvider("DeepSeek"); return@withContext purifiedAnswer(deepseekRes.text, rawQ) }
-
-        val orRes = callOpenRouter(guarded, SYSTEM_PROMPT)
-        if (orRes is AIResult.Success) { markProvider("OpenRouter"); return@withContext purifiedAnswer(orRes.text, rawQ) }
-
-        val groqRes = callGroq(resolveGroq(), guarded, SYSTEM_PROMPT)
-        if (groqRes is AIResult.Success) { markProvider("Groq"); return@withContext purifiedAnswer(groqRes.text, rawQ) }
-
+                val guarded = withLangGuard(searchPrompt)
+        askDynamic(guarded, rawQ, SYSTEM_PROMPT)?.let { return@withContext it }
         return@withContext ""
     }
 
@@ -277,24 +408,8 @@ object AIClient {
         val guardedNotes = withLangGuard(userNotes)
         val fullPrompt = DRAFTING_SYSTEM_PROMPT + "\n\nمعطيات ومطالب الصياغة:\n" + guardedNotes
 
-        tryGeminiChain({ m -> callGeminiWithParts(m, fullPrompt, attachmentsBase64) }, userNotes)?.let { return@withContext it }
-
-        val deepseekRes = callDeepSeek(resolveDeepSeek(), guardedNotes, DRAFTING_SYSTEM_PROMPT)
-        if (deepseekRes is AIResult.Success) { markProvider("DeepSeek"); return@withContext purifiedAnswer(deepseekRes.text, userNotes) }
-
-        val orRes = callOpenRouter(guardedNotes, DRAFTING_SYSTEM_PROMPT)
-        if (orRes is AIResult.Success) { markProvider("OpenRouter"); return@withContext purifiedAnswer(orRes.text, userNotes) }
-
-        val groqRes = callGroq(resolveGroq(), guardedNotes, DRAFTING_SYSTEM_PROMPT)
-        if (groqRes is AIResult.Success) { markProvider("Groq"); return@withContext purifiedAnswer(groqRes.text, userNotes) }
-
-        return@withContext when {
-            lastGeminiError != null -> "❌ فشل التوليد: ${lastGeminiError?.message}"
-            deepseekRes is AIResult.Error -> "❌ فشل DeepSeek: ${deepseekRes.message}"
-            orRes is AIResult.Error -> "❌ فشل البديل الثالث: ${orRes.message}"
-            groqRes is AIResult.Error -> "❌ فشل البديل: ${groqRes.message}"
-            else -> "❌ تعذر إتمام الصياغة، يرجى إعادة المحاولة."
-        }
+                askDynamic(fullPrompt, userNotes, DRAFTING_SYSTEM_PROMPT, attachmentsBase64)?.let { return@withContext it }
+        return@withContext dynamicFailure("❌ تعذر إتمام الصياغة، يرجى إعادة المحاولة")
     }
 
     // اكتشاف ذاتي: يسأل كل مزود عن موديلاته المتاحة لمفتاحك ويختار منها (حماية من موت الأسماء)
@@ -434,18 +549,8 @@ object AIClient {
 $passages
 
 السؤال: ${withLangGuard(question)}"""
-        tryGeminiChain({ m -> callGeminiWithParts(m, libPrompt, emptyList()) }, question)?.let { return@withContext it }
-
-        val deepseekRes = callDeepSeek(resolveDeepSeek(), libPrompt)
-        if (deepseekRes is AIResult.Success) { markProvider("DeepSeek"); return@withContext purifiedAnswer(deepseekRes.text, question) }
-
-        val orRes = callOpenRouter(libPrompt, SYSTEM_PROMPT)
-        if (orRes is AIResult.Success) { markProvider("OpenRouter"); return@withContext purifiedAnswer(orRes.text, question) }
-
-        val groqRes = callGroq(resolveGroq(), libPrompt, libPrompt.substringBefore("\n\nالمراجع:"))
-        if (groqRes is AIResult.Success) { markProvider("Groq"); return@withContext purifiedAnswer(groqRes.text, question) }
-
-        return@withContext "❌ تعذر الاتصال بمزود الخدمة."
+                askDynamic(libPrompt, question, SYSTEM_PROMPT)?.let { return@withContext it }
+        return@withContext dynamicFailure("❌ تعذر الاتصال بمزود الخدمة")
     }
 
     private fun callGemini(model: String, prompt: String): AIResult {
