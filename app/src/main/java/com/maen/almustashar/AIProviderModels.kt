@@ -1,0 +1,93 @@
+package com.maen.almustashar
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.concurrent.TimeUnit
+
+object AIProviderModels {
+
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    fun openAiBase(endpoint: String): String {
+        var e = endpoint.trim().trimEnd('/')
+        e = e.removeSuffix("/chat/completions")
+        e = e.removeSuffix("/completions")
+        return e.trimEnd('/')
+    }
+
+    suspend fun fetch(provider: AIProvider): List<String> = withContext(Dispatchers.IO) {
+        try {
+            when (provider.type) {
+                AIProviderType.GEMINI -> fetchGemini(provider)
+                AIProviderType.OPENAI -> fetchOpenAi(provider)
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun fetchOpenAi(p: AIProvider): List<String> {
+        if (p.apiKey.isBlank()) return emptyList()
+        val base = openAiBase(p.endpoint)
+        if (base.isBlank()) return emptyList()
+        val req = Request.Builder()
+            .url("$base/models")
+            .header("Authorization", "Bearer ${p.apiKey}")
+            .header("Accept", "application/json")
+            .get().build()
+                return http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string() ?: return emptyList()
+            val root = JsonParser.parseString(body)
+            if (!root.isJsonObject) return emptyList()
+            val obj = root.asJsonObject
+            val arr = obj.getAsJsonArray("data") ?: obj.getAsJsonArray("models") ?: return emptyList()
+            val out = ArrayList<String>(arr.size())
+            for (el in arr) {
+                if (el.isJsonObject) {
+                    val o = el.asJsonObject
+                    val id = o.get("id")?.asString ?: o.get("name")?.asString
+                    if (!id.isNullOrBlank()) out.add(id)
+                } else if (el.isJsonPrimitive) {
+                    val s = el.asString
+                    if (s.isNotBlank()) out.add(s)
+                }
+            }
+            out.distinct().sorted()
+        }
+    }
+
+    private fun fetchGemini(p: AIProvider): List<String> {
+        if (p.apiKey.isBlank()) return emptyList()
+        var base = p.endpoint.trim().trimEnd('/')
+        if (!base.contains("/models")) {
+            if (!base.contains("generativelanguage.googleapis.com")) return emptyList()
+            base = "$base/models"
+        }
+        val url = if (base.contains("?")) "$base&key=${p.apiKey}" else "$base?key=${p.apiKey}"
+        val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
+                return http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string() ?: return emptyList()
+            val root: JsonObject = JsonParser.parseString(body).asJsonObject
+            val arr = root.getAsJsonArray("models") ?: return emptyList()
+            val out = ArrayList<String>(arr.size())
+            for (el in arr) {
+                if (!el.isJsonObject) continue
+                val o = el.asJsonObject
+                val name = o.get("name")?.asString ?: continue
+                val methods = o.getAsJsonArray("supportedGenerationMethods")
+                val supportsGenerate = methods == null || methods.any { it.isJsonPrimitive && it.asString == "generateContent" }
+                if (!supportsGenerate) continue
+                val id = name.removePrefix("models/")
+                if (id.isNotBlank()) out.add(id)
+            }
+            out.distinct().sorted()
+        }
+    }
+}

@@ -14,6 +14,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 /**
  * شاشة إدارة مزوّدات الذكاء الاصطناعي:
@@ -115,13 +117,15 @@ class AIProviderSettingsActivity : AppCompatActivity() {
 
     private fun showProviderDialog(existing: AIProvider?) {
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_ai_provider, null)
-        val etName = view.findViewById<EditText>(R.id.etProviderName)
+                val etName = view.findViewById<EditText>(R.id.etProviderName)
         val spType = view.findViewById<Spinner>(R.id.spProviderType)
         val etEndpoint = view.findViewById<EditText>(R.id.etProviderEndpoint)
         val etModel = view.findViewById<EditText>(R.id.etProviderModel)
         val etKey = view.findViewById<EditText>(R.id.etProviderKey)
         val etPriority = view.findViewById<EditText>(R.id.etProviderPriority)
         val cbEnabled = view.findViewById<CheckBox>(R.id.cbProviderEnabled)
+        val btnFetch = view.findViewById<Button>(R.id.btnFetchModels)
+        val btnPick = view.findViewById<Button>(R.id.btnPickModel)
 
         val types = listOf("OpenAI متوافق", "Google Gemini")
         spType.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, types)
@@ -134,9 +138,66 @@ class AIProviderSettingsActivity : AppCompatActivity() {
             etKey.setText(existing.apiKey)
             etPriority.setText(existing.priority.toString())
             cbEnabled.isChecked = existing.enabled
-        } else {
+                } else {
             etPriority.setText("50")
             cbEnabled.isChecked = true
+        }
+
+        var cachedModels: List<String> = emptyList()
+
+        fun currentProvider(): AIProvider = AIProvider(
+            id = existing?.id ?: "_tmp",
+            name = etName.text.toString().trim(),
+            type = if (spType.selectedItemPosition == 1) AIProviderType.GEMINI else AIProviderType.OPENAI,
+            endpoint = etEndpoint.text.toString().trim(),
+            model = etModel.text.toString().trim(),
+            apiKey = etKey.text.toString().trim(),
+            enabled = cbEnabled.isChecked,
+            priority = etPriority.text.toString().trim().toIntOrNull() ?: 50,
+            builtIn = existing?.builtIn ?: false
+        )
+
+        fun showPicker(list: List<String>) {
+            if (list.isEmpty()) {
+                Toast.makeText(this, "لم تُعِد المنصة أي نماذج", Toast.LENGTH_LONG).show()
+                return
+            }
+            val arr = list.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("اختر النموذج (${arr.size})")
+                .setItems(arr) { _, which -> etModel.setText(arr[which]) }
+                .setNegativeButton("إلغاء", null)
+                .show()
+        }
+
+        btnFetch?.setOnClickListener {
+            val p = currentProvider()
+            if (p.endpoint.isBlank() || p.apiKey.isBlank()) {
+                Toast.makeText(this, "أدخل نقطة النهاية والمفتاح أولاً", Toast.LENGTH_LONG).show()
+            } else {
+                btnFetch.isEnabled = false
+                btnFetch.text = "…"
+                lifecycleScope.launch {
+                    val list = AIProviderModels.fetch(p)
+                    cachedModels = list
+                    btnFetch.isEnabled = true
+                    btnFetch.text = "جلب"
+                    if (list.isEmpty()) {
+                        Toast.makeText(this@AIProviderSettingsActivity, "لم تُعِد المنصة أي نماذج", Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this@AIProviderSettingsActivity, "تم جلب ${list.size} نموذج", Toast.LENGTH_SHORT).show()
+                        showPicker(list)
+                    }
+                }
+            }
+        }
+
+        btnPick?.setOnClickListener {
+            if (cachedModels.isEmpty()) {
+                Toast.makeText(this, "اضغط جلب أولاً", Toast.LENGTH_SHORT).show()
+            } else {
+                showPicker(cachedModels)
+            }
         }
 
         AlertDialog.Builder(this)
