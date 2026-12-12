@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.ArrayAdapter
+import android.widget.AutoCompleteTextView
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -120,12 +121,13 @@ class AIProviderSettingsActivity : AppCompatActivity() {
                 val etName = view.findViewById<EditText>(R.id.etProviderName)
         val spType = view.findViewById<Spinner>(R.id.spProviderType)
         val etEndpoint = view.findViewById<EditText>(R.id.etProviderEndpoint)
-        val etModel = view.findViewById<EditText>(R.id.etProviderModel)
+                val etModel = view.findViewById<AutoCompleteTextView>(R.id.etProviderModel)
         val etKey = view.findViewById<EditText>(R.id.etProviderKey)
         val etPriority = view.findViewById<EditText>(R.id.etProviderPriority)
         val cbEnabled = view.findViewById<CheckBox>(R.id.cbProviderEnabled)
         val btnFetch = view.findViewById<Button>(R.id.btnFetchModels)
-        val btnPick = view.findViewById<Button>(R.id.btnPickModel)
+        val btnTest = view.findViewById<Button>(R.id.btnTestProvider)
+        val tvStatus = view.findViewById<TextView>(R.id.tvTestStatus)
 
         val types = listOf("OpenAI متوافق", "Google Gemini")
         spType.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, types)
@@ -143,9 +145,7 @@ class AIProviderSettingsActivity : AppCompatActivity() {
             cbEnabled.isChecked = true
         }
 
-        var cachedModels: List<String> = emptyList()
-
-        fun currentProvider(): AIProvider = AIProvider(
+                fun currentProvider(): AIProvider = AIProvider(
             id = existing?.id ?: "_tmp",
             name = etName.text.toString().trim(),
             type = if (spType.selectedItemPosition == 1) AIProviderType.GEMINI else AIProviderType.OPENAI,
@@ -157,17 +157,11 @@ class AIProviderSettingsActivity : AppCompatActivity() {
             builtIn = existing?.builtIn ?: false
         )
 
-        fun showPicker(list: List<String>) {
-            if (list.isEmpty()) {
-                Toast.makeText(this, "لم تُعِد المنصة أي نماذج", Toast.LENGTH_LONG).show()
-                return
-            }
-            val arr = list.toTypedArray()
-            AlertDialog.Builder(this)
-                .setTitle("اختر النموذج (${arr.size})")
-                .setItems(arr) { _, which -> etModel.setText(arr[which]) }
-                .setNegativeButton("إلغاء", null)
-                .show()
+                fun applyModelList(list: List<String>) {
+            if (list.isEmpty()) return
+            val adapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, list)
+            etModel.setAdapter(adapter)
+            etModel.threshold = 0
         }
 
         btnFetch?.setOnClickListener {
@@ -177,26 +171,38 @@ class AIProviderSettingsActivity : AppCompatActivity() {
             } else {
                 btnFetch.isEnabled = false
                 btnFetch.text = "…"
+                tvStatus?.text = "جارٍ الجلب…"
                 lifecycleScope.launch {
                     val list = AIProviderModels.fetch(p)
-                    cachedModels = list
                     btnFetch.isEnabled = true
                     btnFetch.text = "جلب"
                     if (list.isEmpty()) {
-                        Toast.makeText(this@AIProviderSettingsActivity, "لم تُعِد المنصة أي نماذج", Toast.LENGTH_LONG).show()
+                        tvStatus?.text = "لم تُعِد المنصة أي نماذج — تحقق من المفتاح/نقطة النهاية"
                     } else {
-                        Toast.makeText(this@AIProviderSettingsActivity, "تم جلب ${list.size} نموذج", Toast.LENGTH_SHORT).show()
-                        showPicker(list)
+                        applyModelList(list)
+                        tvStatus?.text = "تم جلب ${list.size} نموذج — اضغط الحقل للاختيار"
+                        etModel.showDropDown()
                     }
                 }
             }
         }
 
-        btnPick?.setOnClickListener {
-            if (cachedModels.isEmpty()) {
-                Toast.makeText(this, "اضغط جلب أولاً", Toast.LENGTH_SHORT).show()
+        btnTest?.setOnClickListener {
+            val p = currentProvider()
+            val m = etModel.text.toString().trim()
+            if (p.endpoint.isBlank() || p.apiKey.isBlank() || m.isBlank()) {
+                Toast.makeText(this, "أكمل الحقول الثلاثة أولاً", Toast.LENGTH_LONG).show()
             } else {
-                showPicker(cachedModels)
+                btnTest.isEnabled = false
+                btnTest.text = "…"
+                tvStatus?.text = "جارٍ الاختبار…"
+                lifecycleScope.launch {
+                    val r = AIProviderModels.testProvider(p, m)
+                    btnTest.isEnabled = true
+                    btnTest.text = "اختبار"
+                    tvStatus?.text = r.message
+                    tvStatus?.setTextColor(if (r.ok) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
+                }
             }
         }
 

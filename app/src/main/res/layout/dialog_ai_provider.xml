@@ -67,14 +67,15 @@
             android:orientation="horizontal"
             android:gravity="center_vertical">
 
-            <EditText
+                        <AutoCompleteTextView
                 android:id="@+id/etProviderModel"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:hint="مثال: gpt-4o-mini"
                 android:inputType="text"
-                android:textSize="13sp" />
+                android:textSize="13sp"
+                android:completionThreshold="0" />
 
             <Button
                 android:id="@+id/btnFetchModels"
@@ -88,17 +89,26 @@
                 android:textSize="12sp" />
 
             <Button
-                android:id="@+id/btnPickModel"
+                android:id="@+id/btnTestProvider"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="4dp"
                 android:minWidth="0dp"
                 android:paddingStart="10dp"
                 android:paddingEnd="10dp"
-                android:text="اختيار"
+                android:text="اختبار"
                 android:textSize="12sp" />
 
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvTestStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="#666666"
+            android:textSize="12sp"
+            android:text="" />
 
         <TextView
             android:layout_width="match_parent"
