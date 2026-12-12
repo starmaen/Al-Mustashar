@@ -132,6 +132,8 @@ class AIProviderSettingsActivity : AppCompatActivity() {
         val types = listOf("OpenAI متوافق", "Google Gemini")
         spType.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, types)
 
+                var fetchedModels: List<String> = existing?.models ?: emptyList()
+
         if (existing != null) {
             etName.setText(existing.name)
             spType.setSelection(if (existing.type == AIProviderType.GEMINI) 1 else 0)
@@ -140,6 +142,9 @@ class AIProviderSettingsActivity : AppCompatActivity() {
             etKey.setText(existing.apiKey)
             etPriority.setText(existing.priority.toString())
             cbEnabled.isChecked = existing.enabled
+            if (existing.models.isNotEmpty()) {
+                applyModelList(existing.models)
+            }
                 } else {
             etPriority.setText("50")
             cbEnabled.isChecked = true
@@ -164,7 +169,7 @@ class AIProviderSettingsActivity : AppCompatActivity() {
             etModel.threshold = 0
         }
 
-        btnFetch?.setOnClickListener {
+                btnFetch?.setOnClickListener {
             val p = currentProvider()
             if (p.endpoint.isBlank() || p.apiKey.isBlank()) {
                 Toast.makeText(this, "أدخل نقطة النهاية والمفتاح أولاً", Toast.LENGTH_LONG).show()
@@ -179,7 +184,11 @@ class AIProviderSettingsActivity : AppCompatActivity() {
                     if (list.isEmpty()) {
                         tvStatus?.text = "لم تُعِد المنصة أي نماذج — تحقق من المفتاح/نقطة النهاية"
                     } else {
+                        fetchedModels = list
                         applyModelList(list)
+                        if (existing != null) {
+                            AIProviderStore.setModels(this@AIProviderSettingsActivity, existing.id, list)
+                        }
                         tvStatus?.text = "تم جلب ${list.size} نموذج — اضغط الحقل للاختيار"
                         etModel.showDropDown()
                     }
@@ -226,7 +235,7 @@ class AIProviderSettingsActivity : AppCompatActivity() {
                     return@setPositiveButton
                 }
 
-                val id = existing?.id ?: ("custom_" + System.currentTimeMillis())
+                                val id = existing?.id ?: ("custom_" + System.currentTimeMillis())
                 val provider = AIProvider(
                     id = id,
                     name = name,
@@ -236,11 +245,22 @@ class AIProviderSettingsActivity : AppCompatActivity() {
                     apiKey = key,
                     enabled = cbEnabled.isChecked,
                     priority = priority,
-                    builtIn = existing?.builtIn ?: false
+                    builtIn = existing?.builtIn ?: false,
+                    models = fetchedModels
                 )
-                AIProviderStore.upsert(this, provider)
-                renderList()
-                Toast.makeText(this, "تم الحفظ", Toast.LENGTH_SHORT).show()
+                lifecycleScope.launch {
+                    tvStatus?.text = "جارٍ اختبار المزوّد قبل الحفظ…"
+                    val r = AIProviderModels.testProvider(provider, model)
+                    tvStatus?.text = r.message
+                    tvStatus?.setTextColor(if (r.ok) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
+                    if (!r.ok) {
+                        Toast.makeText(this@AIProviderSettingsActivity, "لم يُحفظ: فشل الاختبار — ${r.message}", Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    AIProviderStore.upsert(this@AIProviderSettingsActivity, provider)
+                    renderList()
+                    Toast.makeText(this@AIProviderSettingsActivity, "نجح الاختبار وتم الحفظ", Toast.LENGTH_SHORT).show()
+                }
             }
             .setNegativeButton("إلغاء", null)
             .show()

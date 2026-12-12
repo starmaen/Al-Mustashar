@@ -17,6 +17,12 @@ object AIProviderModels {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
+        /**
+     * يوحّد نقطة نهاية OpenAI المتوافقة إلى جذر يصلح لإلحاق /models أو /chat/completions:
+     * - يقبل رابطاً كاملاً ينتهي بـ /chat/completions أو /completions ويقتطعه
+     * - يقبل رابطاً ينتهي بـ /v1 كما هو (لا يكرر v1 ولا يحذفه)
+     * - يقبل جذراً بلا v1 ويتركه كما هو
+     */
     fun openAiBase(endpoint: String): String {
         var e = endpoint.trim().trimEnd('/')
         e = e.removeSuffix("/chat/completions")
