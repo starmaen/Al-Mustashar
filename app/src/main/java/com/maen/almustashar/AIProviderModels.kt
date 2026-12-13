@@ -14,17 +14,29 @@ object AIProviderModels {
 
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(40, TimeUnit.SECONDS)
         .build()
 
+    /**
+     * يرجع الرابط الأساسي بالصيغة المتعارفة (مثل https://coarena.ai/api/v1)
+     * سواء أدخل المستخدم الرابط الأساسي أو الرابط الكامل (…/chat/completions أو …/models).
+     */
     fun openAiBase(endpoint: String): String {
         var e = endpoint.trim().trimEnd('/')
-        e = e.removeSuffix("/chat/completions")
-        e = e.removeSuffix("/completions")
+        for (suffix in listOf("/chat/completions", "/completions", "/models")) {
+            if (e.endsWith(suffix, ignoreCase = true)) {
+                e = e.dropLast(suffix.length)
+                break
+            }
+        }
         return e.trimEnd('/')
     }
 
-    fun geminiBase(endpoint: String): String = endpoint.trim().trimEnd('/')
+    /** رابط قائمة نماذج Gemini: ينتهي دائماً بـ /models */
+    fun geminiBase(endpoint: String): String {
+        val b = endpoint.trim().trimEnd('/')
+        return if (b.endsWith("/models")) b else "$b/models"
+    }
 
     suspend fun fetch(provider: AIProvider): List<String> = withContext(Dispatchers.IO) {
         try {
@@ -37,31 +49,46 @@ object AIProviderModels {
 
     data class TestResult(val ok: Boolean, val message: String, val latencyMs: Long)
 
+    /** فحص حقيقي: يرسل طلباً فعلياً ويتأكد أن المنصة أعادت ردّاً صالحاً */
     suspend fun testProvider(provider: AIProvider, model: String): TestResult = withContext(Dispatchers.IO) {
         if (model.isBlank()) return@withContext TestResult(false, "اختر نموذجاً أولاً", 0)
         if (provider.apiKey.isBlank()) return@withContext TestResult(false, "المفتاح فارغ", 0)
+        if (provider.endpoint.isBlank()) return@withContext TestResult(false, "الرابط فارغ", 0)
         val t0 = System.currentTimeMillis()
         try {
-            val ok = when (provider.type) {
+            val (ok, err) = when (provider.type) {
                 AIProviderType.GEMINI -> testGemini(provider, model)
                 AIProviderType.OPENAI -> testOpenAi(provider, model)
             }
             val dt = System.currentTimeMillis() - t0
-            if (ok) TestResult(true, "يعمل (${dt}ms)", dt) else TestResult(false, "لا يعمل (${dt}ms)", dt)
+            if (ok) TestResult(true, "يعمل (${dt}ms)", dt) else TestResult(false, err, dt)
         } catch (ex: Exception) {
-            TestResult(false, "خطأ: ${ex.message}", System.currentTimeMillis() - t0)
+            TestResult(false, "خطأ اتصال: ${ex.message ?: ex.javaClass.simpleName}", System.currentTimeMillis() - t0)
         }
     }
 
-    private fun testOpenAi(p: AIProvider, model: String): Boolean {
+    private fun errMsg(code: Int, body: String): String {
+        if (body.trimStart().startsWith("<")) return "HTTP $code: محجوب من الشبكة/البوابة"
+        val detail = try {
+            val o = JsonParser.parseString(body).asJsonObject
+            val e = o.get("error")
+            when {
+                e == null -> ""
+                e.isJsonObject -> e.asJsonObject.get("message")?.asString.orEmpty()
+                else -> e.asString
+            }
+        } catch (_: Exception) { body.take(100) }
+        return "HTTP $code" + if (detail.isNotBlank()) ": ${detail.take(120)}" else ""
+    }
+
+    private fun testOpenAi(p: AIProvider, model: String): Pair<Boolean, String> {
         val base = openAiBase(p.endpoint)
         val root = JsonObject()
         root.addProperty("model", model)
-        root.addProperty("max_tokens", 1)
         val messages = com.google.gson.JsonArray()
         val msg = JsonObject()
         msg.addProperty("role", "user")
-        msg.addProperty("content", "hi")
+        msg.addProperty("content", "Reply with the single word: ok")
         messages.add(msg)
         root.add("messages", messages)
         val req = Request.Builder()
@@ -70,25 +97,47 @@ object AIProviderModels {
             .header("Content-Type", "application/json")
             .post(root.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        return http.newCall(req).execute().use { it.isSuccessful }
+        return http.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                Pair(false, errMsg(resp.code, body))
+            } else {
+                val valid = try {
+                    val n = JsonParser.parseString(body).asJsonObject.getAsJsonArray("choices")?.size() ?: 0
+                    n > 0
+                } catch (_: Exception) { false }
+                if (valid) Pair(true, "") else Pair(false, "ردّ غير صالح من المنصة")
+            }
+        }
     }
 
-    private fun testGemini(p: AIProvider, model: String): Boolean {
+    private fun testGemini(p: AIProvider, model: String): Pair<Boolean, String> {
         val base = geminiBase(p.endpoint)
-        val url = "$base/models/$model:generateContent?key=${p.apiKey}"
+        val url = "$base/$model:generateContent?key=${p.apiKey}"
         val root = JsonObject()
         val contents = com.google.gson.JsonArray()
         val c0 = JsonObject()
         val parts = com.google.gson.JsonArray()
         val pt = JsonObject()
-        pt.addProperty("text", "hi")
+        pt.addProperty("text", "Reply with the single word: ok")
         parts.add(pt)
         c0.add("parts", parts)
         contents.add(c0)
         root.add("contents", contents)
         val req = Request.Builder().url(url).header("Content-Type", "application/json")
             .post(root.toString().toRequestBody("application/json".toMediaType())).build()
-        return http.newCall(req).execute().use { it.isSuccessful }
+        return http.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                Pair(false, errMsg(resp.code, body))
+            } else {
+                val valid = try {
+                    val n = JsonParser.parseString(body).asJsonObject.getAsJsonArray("candidates")?.size() ?: 0
+                    n > 0
+                } catch (_: Exception) { false }
+                if (valid) Pair(true, "") else Pair(false, "ردّ غير صالح من المنصة")
+            }
+        }
     }
 
     private fun fetchOpenAi(p: AIProvider): List<String> {
@@ -124,7 +173,7 @@ object AIProviderModels {
     private fun fetchGemini(p: AIProvider): List<String> {
         if (p.apiKey.isBlank()) return emptyList()
         val base = geminiBase(p.endpoint)
-        val url = if (base.contains("?")) "$base&key=${p.apiKey}" else "$base?key=${p.apiKey}"
+        val url = "$base?pageSize=1000&key=${p.apiKey}"
         val req = Request.Builder().url(url).header("Accept", "application/json").get().build()
         return http.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return emptyList()

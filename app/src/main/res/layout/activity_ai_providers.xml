@@ -22,7 +22,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:text="أضف مفتاح API لأي منصة (Gemini، OpenAI، DeepSeek، Groq، OpenRouter، أو أي مزوّد متوافق). يُجرَّب المزوّدون بالترتيب من الأصغر أولوية إلى الأكبر، ويُستخدم أول مزوّد ينجح."
+            android:text="أضف مفتاح API لأي منصة (Gemini، OpenAI، DeepSeek، Groq، OpenRouter، أو أي مزوّد متوافق). الوضع التلقائي (افتراضي) يجرّب المزوّدات المفعّلة بالتسلسل وفق الأولوية، وGemini أولاً. اضغط أي مزوّد لعرض نماذجه وفحصها."
             android:textColor="#616161"
             android:textSize="13sp" />
 
