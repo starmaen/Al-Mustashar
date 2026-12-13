@@ -41,7 +41,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="نقطة النهاية (Endpoint)"
+            android:text="رابط المنصة (Base URL)"
             android:textColor="#424242"
             android:textSize="13sp" />
 
@@ -49,7 +49,7 @@
             android:id="@+id/etProviderEndpoint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="https://api.example.com/v1/chat/completions"
+            android:hint="https://api.example.com/v1"
             android:inputType="textUri"
             android:textSize="13sp" />
 
