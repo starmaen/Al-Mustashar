@@ -118,7 +118,16 @@ class AIProviderSettingsActivity : AppCompatActivity() {
             return
         }
         val inflater = LayoutInflater.from(this)
-        for (p in list) container.addView(buildProviderRow(p, inflater))
+        for (p in list) {
+            try {
+                container.addView(buildProviderRow(p, inflater))
+            } catch (e: Exception) {
+                container.addView(TextView(this).apply {
+                    text = "${p.name}: تعذّر عرض البطاقة (${e.javaClass.simpleName})"
+                    setPadding(0, 16, 0, 16)
+                })
+            }
+        }
     }
 
     // ===== بطاقة الوضع التلقائي (أول عنصر في القائمة) =====
@@ -518,88 +527,105 @@ class AIProviderSettingsActivity : AppCompatActivity() {
             }
         }
 
-        AlertDialog.Builder(this)
+        // الحفظ داخل دالة تُرجع true عند النجاح فقط، فلا يُغلق الحوار ولا تضيع المدخلات عند نقص حقل
+        fun trySave(): Boolean {
+            val endpointIn = etEndpoint.text.toString().trim()
+            val model = etModel.text.toString().trim()
+            val key = etKey.text.toString().trim()
+            val priority = etPriority.text.toString().trim().toIntOrNull() ?: 50
+            val type = typeNow()
+
+            if (endpointIn.isBlank() || model.isBlank()) {
+                Toast.makeText(this, "الرابط واسم الموديل مطلوبان", Toast.LENGTH_LONG).show()
+                return false
+            }
+            if (!endpointIn.startsWith("http")) {
+                Toast.makeText(this, "الرابط يجب أن يبدأ بـ http", Toast.LENGTH_LONG).show()
+                return false
+            }
+            // اسم تلقائي من عنوان المنصة إن تُرك الاسم فارغاً
+            var name = etName.text.toString().trim()
+            if (name.isBlank()) {
+                name = try {
+                    android.net.Uri.parse(endpointIn).host.orEmpty().removePrefix("www.").removePrefix("api.")
+                } catch (_: Exception) { "" }
+                if (name.isBlank()) name = "مزوّد مخصص"
+            }
+
+            fun norm(t: AIProviderType, e: String): String =
+                if (t == AIProviderType.OPENAI) AIProviderModels.openAiBase(e) else e.trim().trimEnd('/')
+
+            val endpoint = norm(type, endpointIn)
+            val connChanged = existing == null ||
+                existing.apiKey != key ||
+                existing.type != type ||
+                norm(existing.type, existing.endpoint) != endpoint
+            val modelChanged = existing == null || existing.model != model
+
+            val tested = lastTest
+            val verifiedKnown: Boolean? = when {
+                tested != null && tested.first == model -> tested.second
+                !connChanged && !modelChanged -> existing?.verified
+                else -> null
+            }
+
+            val wantEnabled = cbEnabled.isChecked
+            // لا يُفعَّل المزوّد إلا إن ثبت أنه يعمل
+            val needsVerify = wantEnabled && verifiedKnown != true && key.isNotBlank()
+
+            val id = existing?.id ?: ("custom_" + System.currentTimeMillis())
+            val provider = AIProvider(
+                id = id,
+                name = name,
+                type = type,
+                endpoint = endpoint,
+                model = model,
+                apiKey = key,
+                enabled = wantEnabled && !needsVerify && key.isNotBlank(),
+                priority = priority,
+                builtIn = existing?.builtIn ?: false,
+                models = fetchedModels ?: existing?.models,
+                modelStatus = if (connChanged) null else existing?.modelStatus,
+                verified = verifiedKnown
+            )
+            AIProviderStore.upsert(this, provider)
+            expandedId = id
+            renderList()
+
+            if (needsVerify) {
+                Toast.makeText(this, "تم الحفظ — جارٍ التحقق من أن المزوّد يعمل قبل التفعيل…", Toast.LENGTH_SHORT).show()
+                lifecycleScope.launch {
+                    val r = AIProviderModels.testProvider(provider, model)
+                    val cur = AIProviderStore.all(this@AIProviderSettingsActivity)
+                        .firstOrNull { it.id == id } ?: provider
+                    AIProviderStore.upsert(
+                        this@AIProviderSettingsActivity,
+                        cur.copy(enabled = r.ok, verified = r.ok)
+                    )
+                    Toast.makeText(
+                        this@AIProviderSettingsActivity,
+                        if (r.ok) "تم التفعيل ✓ ${r.message}" else "حُفظ معطّلاً — لا يعمل: ${r.message}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    renderList()
+                }
+            } else {
+                Toast.makeText(this, "تم الحفظ", Toast.LENGTH_SHORT).show()
+            }
+            return true
+        }
+
+        val dialog = AlertDialog.Builder(this)
             .setTitle(if (existing == null) "إضافة مزوّد" else "تعديل المزوّد")
             .setView(view)
-            .setPositiveButton("حفظ") { _, _ ->
-                val name = etName.text.toString().trim()
-                val endpointIn = etEndpoint.text.toString().trim()
-                val model = etModel.text.toString().trim()
-                val key = etKey.text.toString().trim()
-                val priority = etPriority.text.toString().trim().toIntOrNull() ?: 50
-                val type = typeNow()
-
-                if (name.isBlank() || endpointIn.isBlank() || model.isBlank()) {
-                    Toast.makeText(this, "الاسم والرابط واسم الموديل مطلوبة", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-                if (!endpointIn.startsWith("http")) {
-                    Toast.makeText(this, "الرابط يجب أن يبدأ بـ http", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
-                }
-
-                fun norm(t: AIProviderType, e: String): String =
-                    if (t == AIProviderType.OPENAI) AIProviderModels.openAiBase(e) else e.trim().trimEnd('/')
-
-                val endpoint = norm(type, endpointIn)
-                val connChanged = existing == null ||
-                    existing.apiKey != key ||
-                    existing.type != type ||
-                    norm(existing.type, existing.endpoint) != endpoint
-                val modelChanged = existing == null || existing.model != model
-
-                val tested = lastTest
-                val verifiedKnown: Boolean? = when {
-                    tested != null && tested.first == model -> tested.second
-                    !connChanged && !modelChanged -> existing?.verified
-                    else -> null
-                }
-
-                val wantEnabled = cbEnabled.isChecked
-                // لا يُفعَّل المزوّد إلا إن ثبت أنه يعمل
-                val needsVerify = wantEnabled && verifiedKnown != true && key.isNotBlank()
-
-                val id = existing?.id ?: ("custom_" + System.currentTimeMillis())
-                val provider = AIProvider(
-                    id = id,
-                    name = name,
-                    type = type,
-                    endpoint = endpoint,
-                    model = model,
-                    apiKey = key,
-                    enabled = wantEnabled && !needsVerify && key.isNotBlank(),
-                    priority = priority,
-                    builtIn = existing?.builtIn ?: false,
-                    models = fetchedModels ?: existing?.models,
-                    modelStatus = if (connChanged) null else existing?.modelStatus,
-                    verified = verifiedKnown
-                )
-                AIProviderStore.upsert(this, provider)
-                expandedId = id
-                renderList()
-
-                if (needsVerify) {
-                    Toast.makeText(this, "جارٍ التحقق من أن المزوّد يعمل قبل التفعيل…", Toast.LENGTH_SHORT).show()
-                    lifecycleScope.launch {
-                        val r = AIProviderModels.testProvider(provider, model)
-                        val cur = AIProviderStore.all(this@AIProviderSettingsActivity)
-                            .firstOrNull { it.id == id } ?: provider
-                        AIProviderStore.upsert(
-                            this@AIProviderSettingsActivity,
-                            cur.copy(enabled = r.ok, verified = r.ok)
-                        )
-                        Toast.makeText(
-                            this@AIProviderSettingsActivity,
-                            if (r.ok) "تم التفعيل ✓ ${r.message}" else "حُفظ معطّلاً — لا يعمل: ${r.message}",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        renderList()
-                    }
-                } else {
-                    Toast.makeText(this, "تم الحفظ", Toast.LENGTH_SHORT).show()
-                }
-            }
+            .setPositiveButton("حفظ", null)
             .setNegativeButton("إلغاء", null)
-            .show()
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (trySave()) dialog.dismiss()
+            }
+        }
+        dialog.show()
     }
 }

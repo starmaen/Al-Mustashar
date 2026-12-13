@@ -185,7 +185,8 @@ object AIProviderStore {
     fun save(ctx: Context, list: List<AIProvider>) {
         val normalized = list.map { normalize(it) }
         cache = normalized
-        prefs(ctx).edit().putString(KEY_LIST, gson.toJson(normalized)).apply()
+        // commit (متزامن) حتى لا تضيع القائمة لو أُغلق التطبيق مباشرة بعد الحفظ
+        prefs(ctx).edit().putString(KEY_LIST, gson.toJson(normalized)).commit()
     }
 
     /** إضافة أو تحديث مزوّد بنفس المعرّف */
